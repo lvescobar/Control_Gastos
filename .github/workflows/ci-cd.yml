@@ -1,0 +1,83 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Permisos mínimos por defecto: solo lectura del código.
+permissions:
+  contents: read
+
+# Un único despliegue a la vez, sin cancelar uno en curso.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: CI
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          # Node 24 es LTS y cumple el requisito de Vite 8 (>=20.19 o >=22.12).
+          node-version: 24
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Ejecutar pruebas
+        run: npm test
+
+      # El proyecto es JavaScript puro, así que no hay typecheck.
+      # --if-present evita fallar si el script no existe.
+      - name: Comprobar tipos (si aplica)
+        run: npm run typecheck --if-present
+
+      - name: Compilar
+        run: npm run build
+
+      # El artefacto solo se genera si todos los pasos anteriores pasan.
+      - name: Guardar dist como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  cd:
+    name: CD
+    runs-on: ubuntu-latest
+    needs: ci
+    # Solo se ejecuta después de que CI termine correctamente.
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Descargar artefacto de CI
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+      - name: Configurar Pages
+        uses: actions/configure-pages@v5
+
+      - name: Empaquetar sitio para Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Desplegar en GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
